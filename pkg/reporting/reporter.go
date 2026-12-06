@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/openshift/must-gather-clean/pkg/obfuscator"
 	"github.com/openshift/must-gather-clean/pkg/schema"
@@ -75,8 +76,12 @@ func (s *SimpleReporter) WriteReport(path string) error {
 	return nil
 }
 
+// The report is sorted: the order in which the workers come across the files and the iteration order of the maps
+// of the trackers are both random, sorting makes the reports of two runs comparable.
+
 func (s *SimpleReporter) CollectOmitterReport(report []string) {
 	s.omissions = append(s.omissions, report...)
+	sort.Strings(s.omissions)
 }
 
 func (s *SimpleReporter) CollectObfuscatorReport(obfuscatorReport []obfuscator.ReplacementReport) {
@@ -90,12 +95,18 @@ func (s *SimpleReporter) CollectObfuscatorReport(obfuscatorReport []obfuscator.R
 					Count:    cnt,
 				})
 			}
+			sort.Slice(occurrences, func(i, j int) bool {
+				return occurrences[i].Original < occurrences[j].Original
+			})
 			replacements = append(replacements, Replacement{
 				Canonical:    r.Canonical,
 				ReplacedWith: r.ReplacedWith,
 				Occurrences:  occurrences,
 			})
 		}
+		sort.SliceStable(replacements, func(i, j int) bool {
+			return replacements[i].Canonical < replacements[j].Canonical
+		})
 		s.replacements = append(s.replacements, replacements)
 	}
 

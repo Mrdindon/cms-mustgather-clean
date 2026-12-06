@@ -14,7 +14,7 @@ Measured on the three real must-gathers shipped in `test/files` (vSphere, GCP, b
 
 | | upstream `main` / `v0.0.5` | this fork |
 |---|---|---|
-| 1 worker | 117 s | 14 s |
+| 1 worker | 117 s | 13 s |
 | 8 workers | 30 s | 4.3 s |
 
 Memory use is unchanged (below 65 MB in both cases).
@@ -50,7 +50,12 @@ pattern. Time per stage over the same lines, each stage measured alone:
   inputs.
 - **Prescan pass.** It read (and decompressed) the whole input even when no obfuscator needs it, which is the
   case unless an `AzureResources` obfuscator is configured. It is now skipped in that case.
-- **Kubernetes resource parsing.** Files are only parsed when a `Kubernetes` omission is configured.
+- **Kubernetes resource parsing.** A YAML or JSON file is only parsed when it can contain a resource of a kind
+  that a `Kubernetes` omission names, i.e. when the name of that kind appears in it as a word. Files using a
+  notation that can spell a string differently from its value (escape sequences, tags) are always parsed.
+- **Sorted report.** Omissions, replacements and occurrences are sorted in `report.yaml`, so that the reports of
+  two runs can be compared. With one worker two runs give the same file. With several workers the numbers given
+  to consistent replacements still depend on which worker sees a value first.
 - **I/O.** 64 KiB buffers, and lines are written without going through `fmt`.
 
 ## Fixes
