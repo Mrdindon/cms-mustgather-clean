@@ -9,6 +9,8 @@ import (
 type regexObfuscator struct {
 	ReplacementTracker
 	pattern *regexp.Regexp
+	// literal is contained in every match of the pattern, empty if unknown.
+	literal string
 }
 
 func (r *regexObfuscator) Path(s string) string {
@@ -20,6 +22,9 @@ func (r *regexObfuscator) Contents(s string) string {
 }
 
 func (r *regexObfuscator) replace(input string) string {
+	if r.literal != "" && !strings.Contains(input, r.literal) {
+		return input
+	}
 	return r.pattern.ReplaceAllStringFunc(input, func(m string) string {
 		replacement := strings.Repeat("x", len(m))
 		r.GenerateIfAbsent(m, m, 1, func() string {
@@ -36,6 +41,7 @@ func NewRegexObfuscator(pattern string, tracker ReplacementTracker) (ReportingOb
 	}
 	return &regexObfuscator{
 		pattern:            regex,
+		literal:            requiredLiteral(pattern),
 		ReplacementTracker: tracker,
 	}, nil
 }

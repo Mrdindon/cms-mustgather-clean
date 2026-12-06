@@ -18,8 +18,14 @@ const (
 
 type domainObfuscator struct {
 	ReplacementTracker
-	domainPatterns []*regexp.Regexp
+	domainPatterns []domainMatcher
 	obfsGenerator  generator
+}
+
+type domainMatcher struct {
+	*regexp.Regexp
+	// literal is the domain name itself when it is contained verbatim in every match of the pattern, empty otherwise.
+	literal string
 }
 
 func (d *domainObfuscator) Path(s string) string {
@@ -33,6 +39,9 @@ func (d *domainObfuscator) Contents(s string) string {
 func (d *domainObfuscator) replaceDomains(input string) string {
 	output := input
 	for _, p := range d.domainPatterns {
+		if p.literal != "" && !strings.Contains(output, p.literal) {
+			continue
+		}
 		output = p.ReplaceAllStringFunc(output, func(match string) string {
 			groups := p.FindStringSubmatch(match)
 			if len(groups) != 3 {
@@ -54,14 +63,17 @@ func NewDomainObfuscator(domains []string, replacementType schema.ObfuscateRepla
 	if len(domains) == 0 {
 		return nil, fmt.Errorf("no domainNames supplied for the obfuscation type: Domain")
 	}
-	patterns := make([]*regexp.Regexp, len(domains))
+	patterns := make([]domainMatcher, len(domains))
 	for i, d := range domains {
 		dd := strings.ReplaceAll(d, ".", "\\.")
 		p, err := regexp.Compile(fmt.Sprintf(domainPattern, dd))
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate regex for domain %s: %w", d, err)
 		}
-		patterns[i] = p
+		patterns[i] = domainMatcher{Regexp: p}
+		if regexp.QuoteMeta(d) == dd {
+			patterns[i].literal = d
+		}
 	}
 
 	// we are sorting descending to always match the most specific pattern first

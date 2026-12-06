@@ -41,6 +41,37 @@ type ipObfuscator struct {
 type replacementGenerator struct {
 	pattern   *regexp.Regexp
 	generator *generator
+	// class contains every byte the pattern can match, candidate cheaply rules out runs of these bytes.
+	class     *byteClass
+	candidate func(run string) bool
+}
+
+var (
+	ipv4Class = newByteClass(digitChars + "._-")
+	ipv6Class = newByteClass(hexChars + ":")
+)
+
+// isIPv4Candidate requires the length of the shortest IPv4 address (1.1.1.1) and its three separators, which rules
+// out the dates, versions and counters that make up most of the digit runs of a must-gather.
+func isIPv4Candidate(run string) bool {
+	if len(run) < 7 {
+		return false
+	}
+	separators := 0
+	for i := 0; i < len(run); i++ {
+		if c := run[i]; c == '.' || c == '_' || c == '-' {
+			separators++
+			if separators == 3 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isIPv6Candidate requires the colon every match of the IPv6 pattern has.
+func isIPv6Candidate(run string) bool {
+	return len(run) >= 2 && strings.IndexByte(run, ':') >= 0
 }
 
 func (o *ipObfuscator) Path(s string) string {
@@ -54,7 +85,7 @@ func (o *ipObfuscator) Contents(s string) string {
 func (o *ipObfuscator) replace(s string) string {
 	output := s
 	for _, r := range o.replacements {
-		output = r.pattern.ReplaceAllStringFunc(output, func(m string) string {
+		output = replaceAllInRuns(output, r.class, r.candidate, r.pattern, func(m string) string {
 			if _, ok := excludedIPs[m]; ok {
 				return m
 			}
@@ -80,8 +111,8 @@ func NewIPObfuscator(replacementType schema.ObfuscateReplacementType, tracker Re
 	return &ipObfuscator{
 		ReplacementTracker: tracker,
 		replacements: []replacementGenerator{
-			{pattern: ipv4Pattern, generator: genIPv4},
-			{pattern: ipv6Pattern, generator: genIPv6},
+			{pattern: ipv4Pattern, generator: genIPv4, class: ipv4Class, candidate: isIPv4Candidate},
+			{pattern: ipv6Pattern, generator: genIPv6, class: ipv6Class, candidate: isIPv6Candidate},
 		},
 	}, nil
 }

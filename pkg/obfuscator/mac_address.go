@@ -25,8 +25,17 @@ func (m *macAddressObfuscator) Path(s string) string {
 	return m.Contents(s)
 }
 
+var macClass = newByteClass(hexChars + ":-")
+
+// shortest possible MAC address, e.g. 69:80:6F:E6:7C:05
+const minMacLength = 17
+
+func isMacCandidate(run string) bool {
+	return len(run) >= minMacLength
+}
+
 func (m *macAddressObfuscator) Contents(s string) string {
-	return m.regex.ReplaceAllStringFunc(s, func(mac string) string {
+	return replaceAllInRuns(s, macClass, isMacCandidate, m.regex, func(mac string) string {
 		match := strings.ToUpper(strings.ReplaceAll(mac, "-", ":"))
 		return m.obfsGenerator.generateReplacement(match, mac, 1, m.ReplacementTracker)
 	})
