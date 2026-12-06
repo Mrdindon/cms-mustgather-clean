@@ -43,6 +43,10 @@ func (k *kubernetesResourceOmitter) OmitKubeResource(resourceList *kube.Resource
 	return found, nil
 }
 
+func (k *kubernetesResourceOmitter) OmittedKubeResourceKinds() ([]string, bool) {
+	return []string{k.resourceKind}, true
+}
+
 func NewKubernetesResourceOmitter(apiVersion, resourceKind *string, namespaces []string) (KubernetesResourceOmitter, error) {
 	if resourceKind == nil || *resourceKind == "" {
 		return nil, errors.New("no resourceKind specified in omit")

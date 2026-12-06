@@ -20,11 +20,12 @@ type Omitter interface {
 	KubernetesResourceOmitter
 }
 
-// KubeResourceIgnorer is optionally implemented by an Omitter whose OmitKubeResource result does not depend on the
-// resource. It allows callers to skip the (expensive) parsing of every yaml and json file.
-type KubeResourceIgnorer interface {
-	// IgnoresKubeResources returns true when OmitKubeResource never omits anything.
-	IgnoresKubeResources() bool
+// KubeResourceKindLister is optionally implemented by an Omitter which only ever omits resources of known kinds.
+// It allows callers to skip the (expensive) parsing of the yaml and json files that can't contain any of them.
+type KubeResourceKindLister interface {
+	// OmittedKubeResourceKinds returns the kinds of the resources OmitKubeResource can omit, which is empty when
+	// it never omits anything. known is false when the kinds can't be told, e.g. for an omitter of every resource.
+	OmittedKubeResourceKinds() (kinds []string, known bool)
 }
 
 // ReportingOmitter adds reporting functionality to all omitters.

@@ -44,8 +44,20 @@ func (m *MultiReportingOmitter) OmitKubeResource(resourceList *kube.ResourceList
 	return false, nil
 }
 
-func (m *MultiReportingOmitter) IgnoresKubeResources() bool {
-	return len(m.k8sOmitters) == 0
+func (m *MultiReportingOmitter) OmittedKubeResourceKinds() ([]string, bool) {
+	kinds := []string{}
+	for _, o := range m.k8sOmitters {
+		lister, ok := o.(KubeResourceKindLister)
+		if !ok {
+			return nil, false
+		}
+		omitterKinds, known := lister.OmittedKubeResourceKinds()
+		if !known {
+			return nil, false
+		}
+		kinds = append(kinds, omitterKinds...)
+	}
+	return kinds, true
 }
 
 func (m *MultiReportingOmitter) Report() []string {

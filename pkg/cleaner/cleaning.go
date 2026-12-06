@@ -61,8 +61,8 @@ type FileProcessor struct {
 	FileContentObfuscator
 
 	omitter omitter.Omitter
-	// ignoresKubeResources is true when the omitter never omits a kubernetes resource.
-	ignoresKubeResources bool
+	// omittedKinds are the only kinds of kubernetes resources the omitter can omit, nil when they are not known.
+	omittedKinds []string
 }
 
 func (c *FileProcessor) Process(path string) error {
@@ -75,11 +75,11 @@ func (c *FileProcessor) Process(path string) error {
 		return nil
 	}
 
-	// parsing every yaml and json file is expensive, so it is only done when an omitter looks at the result
-	isKubernetesResource := !c.ignoresKubeResources
+	// parsing every yaml and json file is expensive, so it is only done for the files the omitter may omit
+	isKubernetesResource := c.omittedKinds == nil || len(c.omittedKinds) > 0
 	var kubeResource *kube.ResourceListWithPath
 	if isKubernetesResource {
-		kubeResource, err = kube.ReadKubernetesResourceFromPath(filepath.Join(c.inputFolder, path))
+		kubeResource, err = kube.ReadKubernetesResourceOfKindsFromPath(filepath.Join(c.inputFolder, path), c.omittedKinds)
 		if err != nil {
 			if errors.Is(err, kube.NoKubernetesResourceError) {
 				isKubernetesResource = false
@@ -308,9 +308,15 @@ func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter 
 }
 
 func NewFileCleaner(inputPath string, outputPath string, obfuscator obfuscator.Obfuscator, o omitter.Omitter) Processor {
-	ignorer, ok := o.(omitter.KubeResourceIgnorer)
+	var omittedKinds []string
+	if lister, ok := o.(omitter.KubeResourceKindLister); ok {
+		if kinds, known := lister.OmittedKubeResourceKinds(); known {
+			// not nil, even when empty
+			omittedKinds = append([]string{}, kinds...)
+		}
+	}
 	return &FileProcessor{
-		ignoresKubeResources: ok && ignorer.IgnoresKubeResources(),
+		omittedKinds: omittedKinds,
 		FileContentObfuscator: FileContentObfuscator{
 			ContentObfuscator: ContentObfuscator{Obfuscator: obfuscator},
 			inputFolder:       inputPath,

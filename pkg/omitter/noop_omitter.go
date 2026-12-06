@@ -28,8 +28,8 @@ func (n *NoopOmitter) OmitKubeResource(resourceList *kube.ResourceListWithPath) 
 	return false, nil
 }
 
-func (n *NoopOmitter) IgnoresKubeResources() bool {
-	return true
+func (n *NoopOmitter) OmittedKubeResourceKinds() ([]string, bool) {
+	return []string{}, true
 }
 
 func (n *NoopOmitter) Report() []string {
