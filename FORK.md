@@ -1,0 +1,79 @@
+# About this fork
+
+This is a fork of [openshift/must-gather-clean](https://github.com/openshift/must-gather-clean), based on
+`main` at `fa29971` (19 commits after `v0.0.5`). The work lives on the `cms` branch. The command line, the
+configuration format and the report format are those of upstream; `README.md` and `DEV.md` are unchanged.
+
+The goal is to make cleaning large must-gathers faster without changing what is obfuscated.
+
+## Results
+
+Measured on the three real must-gathers shipped in `test/files` (vSphere, GCP, bare metal: 290 MB, 10 792 files,
+3 million lines), with a rule set of IP, MAC, Domain (6 domains), Keywords, 12 Regex and 19 omissions, on an
+8-core machine:
+
+| | upstream `main` / `v0.0.5` | this fork |
+|---|---|---|
+| 1 worker | 117 s | 14 s |
+| 8 workers | 30 s | 4.3 s |
+
+Memory use is unchanged (below 65 MB in both cases).
+
+The cleaned tree is identical to the one upstream produces, file by file, and so are the replacements, their
+counters and the omissions of `report.yaml`. This was checked with one worker on the rule set above and on
+`examples/openshift_default.yaml`.
+
+## Where the time went
+
+Go's `regexp` package has no DFA: a pattern that does not start with a literal is tried at every byte of the
+input. Almost every line of a must-gather contains nothing to obfuscate, yet each line went through every
+pattern. Time per stage over the same lines, each stage measured alone:
+
+| Stage | upstream |
+|---|---|
+| Domain (6 domains) | 71.6 s |
+| IP | 35.3 s |
+| 3 Regex rules without a literal prefix | 20.4 s |
+| MAC | 6.7 s |
+| Parsing YAML/JSON files as Kubernetes resources | 3.6 s, done twice |
+
+## What changed
+
+- **Prefilters** (`pkg/obfuscator/prefilter.go`). The regexp engine only runs where a match is possible:
+  - IP and MAC patterns only run on the runs of characters they can match (digits and separators, hex digits
+    and colons) that are long enough to hold an address.
+  - A Domain pattern only runs on lines that contain the domain name.
+  - A Regex rule only runs on lines that contain a literal every match must contain; the literal is derived
+    from the syntax tree of the pattern.
+
+  These never change what is matched. `prefilter_test.go` compares them against the plain patterns on random
+  inputs.
+- **Prescan pass.** It read (and decompressed) the whole input even when no obfuscator needs it, which is the
+  case unless an `AzureResources` obfuscator is configured. It is now skipped in that case.
+- **Kubernetes resource parsing.** Files are only parsed when a `Kubernetes` omission is configured.
+- **I/O.** 64 KiB buffers, and lines are written without going through `fmt`.
+
+## Fixes
+
+- **Keywords were applied in random order.** The keywords of a `Keywords` obfuscator were applied in the
+  iteration order of a Go map, which changes on every line. With two keywords where one contains the other
+  (`mycluster-x7k2p` and `mycluster`), some lines had only the shorter one replaced and kept the rest of the
+  longer one (`cluster-a-x7k2p`). Keywords are now applied from the longest to the shortest. This is the only
+  intended change of output.
+- **Unobfuscated lines on stdout.** A line with invalid UTF-8 was printed as-is, before obfuscation. Only its
+  length is logged now, at verbosity 1.
+- **Data race** in `NoopOmitter`, which is shared by the prescan workers.
+
+## Building
+
+Go 1.26 or later; dependencies are vendored.
+
+```sh
+GOFLAGS=-mod=vendor go test -race ./pkg/... ./cmd/...
+GOFLAGS=-mod=vendor go build ./cmd/must-gather-clean
+```
+
+## License
+
+Apache License 2.0, as upstream (see `LICENSE`). The files changed by this fork are those listed by
+`git diff upstream/main...cms --stat`.
