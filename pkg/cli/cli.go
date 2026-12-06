@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"time"
 
 	"github.com/openshift/must-gather-clean/pkg/cleaner"
 	"github.com/openshift/must-gather-clean/pkg/fsutil"
 	"github.com/openshift/must-gather-clean/pkg/obfuscator"
 	"github.com/openshift/must-gather-clean/pkg/omitter"
+	"github.com/openshift/must-gather-clean/pkg/progress"
 	"github.com/openshift/must-gather-clean/pkg/reporting"
 	"github.com/openshift/must-gather-clean/pkg/schema"
 	"github.com/openshift/must-gather-clean/pkg/traversal"
@@ -17,7 +19,8 @@ import (
 )
 
 const (
-	reportFileName = "report.yaml"
+	reportFileName   = "report.yaml"
+	progressInterval = time.Second
 )
 
 func RunPipe(configPath string, stdin io.Reader, stdout io.Writer) error {
@@ -59,6 +62,11 @@ func RunPipe(configPath string, stdin io.Reader, stdout io.Writer) error {
 }
 
 func Run(configPath string, inputPath string, outputPath string, deleteOutputFolder bool, reportingFolder string, workerCount int) error {
+	return RunWithProgress(configPath, inputPath, outputPath, deleteOutputFolder, reportingFolder, workerCount, nil)
+}
+
+// RunWithProgress does what Run does and writes a line of progress to progressWriter every second, unless it is nil.
+func RunWithProgress(configPath string, inputPath string, outputPath string, deleteOutputFolder bool, reportingFolder string, workerCount int, progressWriter io.Writer) error {
 	if workerCount < 1 {
 		return fmt.Errorf("invalid number of workers specified %d", workerCount)
 	}
@@ -95,12 +103,23 @@ func Run(configPath string, inputPath string, outputPath string, deleteOutputFol
 	if err != nil {
 		return fmt.Errorf("failed to create omitters via config at %s: %w", configPath, err)
 	}
-	fileCleaner := cleaner.NewFileCleaner(inputPath, outputPath, obfuscator, mro)
+
+	var tracker *progress.Tracker
+	if progressWriter != nil {
+		tracker, err = progress.NewTracker(inputPath)
+		if err != nil {
+			return err
+		}
+	}
+	fileCleaner := cleaner.NewFileCleanerWithProgress(inputPath, outputPath, obfuscator, mro, tracker)
 
 	workerFactory := func(id int) traversal.QueueProcessor {
 		return traversal.NewWorker(id, fileCleaner)
 	}
-	if err := traversal.NewParallelFileWalker(inputPath, workerCount, workerFactory).Traverse(); err != nil {
+	stopProgress := tracker.Start(progressWriter, progressInterval)
+	err = traversal.NewParallelFileWalker(inputPath, workerCount, workerFactory).Traverse()
+	stopProgress()
+	if err != nil {
 		return fmt.Errorf("failed to process input: %w", err)
 	}
 

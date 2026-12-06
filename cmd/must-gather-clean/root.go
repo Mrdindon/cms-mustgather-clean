@@ -2,6 +2,7 @@ package main
 
 import (
 	goflag "flag"
+	"io"
 	"k8s.io/klog/v2"
 	"os"
 	"runtime"
@@ -18,6 +19,7 @@ var (
 	OutputFolder       string
 	ReportingFolder    string
 	WorkerCount        int
+	ShowProgress       bool
 )
 
 // rootCmd represents the base command when called without any subcommands
@@ -34,7 +36,11 @@ var rootCmd = &cobra.Command{
 				klog.Exitf("%v\n", err)
 			}
 		} else {
-			err := cli.Run(ConfigFile, InputFolder, OutputFolder, DeleteOutputFolder, ReportingFolder, WorkerCount)
+			var progressWriter io.Writer
+			if ShowProgress {
+				progressWriter = os.Stderr
+			}
+			err := cli.RunWithProgress(ConfigFile, InputFolder, OutputFolder, DeleteOutputFolder, ReportingFolder, WorkerCount, progressWriter)
 			if err != nil {
 				klog.Exitf("%v\n", err)
 			}
@@ -49,6 +55,7 @@ func initFlags() {
 	flags.StringVarP(&OutputFolder, "output", "o", "", "The directory of the obfuscated output")
 	flags.BoolVarP(&DeleteOutputFolder, "overwrite", "d", false, "If the output directory exists, setting this flag will delete the folder and all its contents before cleaning.")
 	flags.IntVarP(&WorkerCount, "worker-count", "w", runtime.NumCPU(), "The number of workers for processing")
+	flags.BoolVar(&ShowProgress, "progress", false, "Write a line to stderr every second with the number of files and bytes of the input processed so far, as in 'progress files=1234/10792 bytes=120000000/289000000'")
 	flags.StringVarP(&ReportingFolder, "report", "r", ".", "The directory of the reporting output folder, default is the current working directory")
 
 	if !PipeModeEnabled {

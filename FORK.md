@@ -83,6 +83,19 @@ before obfuscators that could alter the lines of a block.
 
 Without a `PEM` entry in the configuration the output does not change.
 
+## New: `--progress`
+
+With `--progress`, a line is written to stderr every second, and a last one when the input has been processed:
+
+```
+progress files=1109/10792 bytes=42344658/278445751
+```
+
+Both counters are about the input: files and bytes processed so far, out of those to process. Omitted files count
+as processed, so the last line always reaches the totals, whatever is omitted. Bytes are counted as they are
+read, so a large file moves the counter while it is being processed. Everything which is not a directory is a
+file; only regular files have bytes.
+
 ## Fixes
 
 - **Keywords were applied in random order.** The keywords of a `Keywords` obfuscator were applied in the
@@ -92,6 +105,7 @@ Without a `PEM` entry in the configuration the output does not change.
   intended change of output.
 - **Unobfuscated lines on stdout.** A line with invalid UTF-8 was printed as-is, before obfuscation. Only its
   length is logged now, at verbosity 1.
+- **Files left open.** The input and output files of `.gz` and `.tgz` files were never closed.
 - **Data race** in `NoopOmitter`, which is shared by the prescan workers.
 
 ## Building

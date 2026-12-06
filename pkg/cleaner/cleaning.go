@@ -19,6 +19,7 @@ import (
 	"github.com/openshift/must-gather-clean/pkg/kube"
 	"github.com/openshift/must-gather-clean/pkg/obfuscator"
 	"github.com/openshift/must-gather-clean/pkg/omitter"
+	"github.com/openshift/must-gather-clean/pkg/progress"
 	"k8s.io/klog/v2"
 )
 
@@ -52,6 +53,8 @@ type FileContentObfuscator struct {
 
 	inputFolder  string
 	outputFolder string
+	// progress counts what has been processed, nil when nobody wants to know.
+	progress *progress.Tracker
 	// defining a lock to avoid collisions while creating the files in a multi-threaded environment
 	pathCollisionMutex sync.Mutex
 }
@@ -66,12 +69,15 @@ type FileProcessor struct {
 }
 
 func (c *FileProcessor) Process(path string) error {
+	defer c.progress.AddFile()
+
 	omit, err := c.omitter.OmitPath(path)
 	if err != nil {
 		return err
 	}
 
 	if omit {
+		c.countOmitted(path)
 		return nil
 	}
 
@@ -96,12 +102,37 @@ func (c *FileProcessor) Process(path string) error {
 		}
 
 		if omit {
+			c.countOmitted(path)
 			return nil
 		}
 	}
 
 	// obfuscate the text file with updated path name, which can also contain confidential information
 	return c.ObfuscateFile(path, c.FileContentObfuscator.Obfuscator.Path(path))
+}
+
+// countOmitted counts the bytes of an omitted file as processed: there is nothing more to do with them.
+func (c *FileProcessor) countOmitted(path string) {
+	if c.progress == nil {
+		return
+	}
+	if stat, err := os.Lstat(filepath.Join(c.inputFolder, path)); err == nil && stat.Mode().IsRegular() {
+		c.progress.AddBytes(stat.Size())
+	}
+}
+
+// countingReadCloser counts the bytes read from the input as processed.
+type countingReadCloser struct {
+	io.ReadCloser
+	progress *progress.Tracker
+	read     int64
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.ReadCloser.Read(p)
+	c.read += int64(n)
+	c.progress.AddBytes(int64(n))
+	return n, err
 }
 
 func (c *FileContentObfuscator) ObfuscateFile(inputFile string, outputFile string) error {
@@ -139,6 +170,14 @@ func (c *FileContentObfuscator) ObfuscateFile(inputFile string, outputFile strin
 	if err != nil {
 		return fmt.Errorf("failed to open '%s': %w", readPath, err)
 	}
+	var countedInput *countingReadCloser
+	if c.progress != nil {
+		countedInput = &countingReadCloser{ReadCloser: inputOsFile, progress: c.progress}
+		inputOsFile = countedInput
+	}
+	// the files themselves, which the gzip reader and writer below do not close
+	var underlyingInput io.Closer
+	var underlyingOutput io.Closer
 
 	if reportOnly {
 		outputOsFile = nopCloser{io.Discard}
@@ -151,12 +190,14 @@ func (c *FileContentObfuscator) ObfuscateFile(inputFile string, outputFile strin
 
 	// must-gathers can include gzipped files, handling decompression/recompression here
 	if strings.HasSuffix(readPath, ".gz") || strings.HasSuffix(readPath, ".tgz") {
+		underlyingInput = inputOsFile
 		inputOsFile, err = gzip.NewReader(inputOsFile)
 		if err != nil {
 			return fmt.Errorf("failed to create a gzip reader when opening '%s': %w", readPath, err)
 		}
 
 		if !reportOnly {
+			underlyingOutput = outputOsFile
 			outputOsFile = gzip.NewWriter(outputOsFile)
 		}
 	}
@@ -179,6 +220,22 @@ func (c *FileContentObfuscator) ObfuscateFile(inputFile string, outputFile strin
 	err = outputOsFile.Close()
 	if err != nil {
 		return fmt.Errorf("failed to close output file '%s': %w", writePath, err)
+	}
+
+	if underlyingInput != nil {
+		if err := underlyingInput.Close(); err != nil {
+			return fmt.Errorf("failed to close input file '%s': %w", readPath, err)
+		}
+	}
+	if underlyingOutput != nil {
+		if err := underlyingOutput.Close(); err != nil {
+			return fmt.Errorf("failed to close output file '%s': %w", writePath, err)
+		}
+	}
+
+	// should anything not have been read, it is done with as well: a finished file counts for all its bytes
+	if countedInput != nil {
+		c.progress.AddBytes(readPathStat.Size() - countedInput.read)
 	}
 
 	return nil
@@ -314,6 +371,11 @@ func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter 
 }
 
 func NewFileCleaner(inputPath string, outputPath string, obfuscator obfuscator.Obfuscator, o omitter.Omitter) Processor {
+	return NewFileCleanerWithProgress(inputPath, outputPath, obfuscator, o, nil)
+}
+
+// NewFileCleanerWithProgress returns a cleaner which counts what it processes in the given tracker, which can be nil.
+func NewFileCleanerWithProgress(inputPath string, outputPath string, obfuscator obfuscator.Obfuscator, o omitter.Omitter, tracker *progress.Tracker) Processor {
 	var omittedKinds []string
 	if lister, ok := o.(omitter.KubeResourceKindLister); ok {
 		if kinds, known := lister.OmittedKubeResourceKinds(); known {
@@ -327,6 +389,7 @@ func NewFileCleaner(inputPath string, outputPath string, obfuscator obfuscator.O
 			ContentObfuscator: ContentObfuscator{Obfuscator: obfuscator},
 			inputFolder:       inputPath,
 			outputFolder:      outputPath,
+			progress:          tracker,
 		},
 		omitter: o,
 	}

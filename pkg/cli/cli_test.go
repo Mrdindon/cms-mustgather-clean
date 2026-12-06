@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"bytes"
+	"compress/gzip"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/openshift/must-gather-clean/pkg/kube"
@@ -211,4 +214,55 @@ func TestWaterMarkerNotCreatedOnFail(t *testing.T) {
 	err = Run("some.yaml", "", testDir, false, "", 1)
 	assert.ErrorIs(t, err, os.ErrNotExist)
 	require.NoFileExists(t, filepath.Join(testDir, "watermark.txt"))
+}
+
+func TestRunWithProgressCountsEverything(t *testing.T) {
+	input := t.TempDir()
+	output := filepath.Join(t.TempDir(), "out")
+
+	var gzipped bytes.Buffer
+	gz := gzip.NewWriter(&gzipped)
+	_, err := gz.Write([]byte("log line with 10.0.0.1\n"))
+	require.NoError(t, err)
+	require.NoError(t, gz.Close())
+
+	files := map[string][]byte{
+		"pods/app.log":       []byte("connection from 10.0.0.1\nconnection from 10.0.0.2\n"),
+		"pods/rotated.gz":    gzipped.Bytes(),
+		"core/secret.yaml":   []byte("apiVersion: v1\nkind: Secret\nmetadata:\n  namespace: a\n"),
+		"core/pod.yaml":      []byte("apiVersion: v1\nkind: Pod\n"),
+		"audit_logs/big.log": []byte(strings.Repeat("omitted by its path\n", 100)),
+		"empty":              {},
+	}
+	var totalBytes int
+	for name, content := range files {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(input, name)), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(input, name), content, 0o600))
+		totalBytes += len(content)
+	}
+	require.NoError(t, os.Symlink("app.log", filepath.Join(input, "pods", "link")))
+
+	config := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(config, []byte(`config:
+  omit:
+    - type: Kubernetes
+      kubernetesResource:
+        kind: Secret
+    - type: File
+      pattern: "audit_logs/*"
+  obfuscate:
+    - type: IP
+`), 0o600))
+
+	for _, workers := range []int{1, 4} {
+		var progress bytes.Buffer
+		require.NoError(t, RunWithProgress(config, input, output, true, t.TempDir(), workers, &progress))
+
+		lines := strings.Split(strings.TrimSuffix(progress.String(), "\n"), "\n")
+		assert.Equal(t, fmt.Sprintf("progress files=0/%d bytes=0/%d", len(files)+1, totalBytes), lines[0])
+		assert.Equal(t, fmt.Sprintf("progress files=%d/%d bytes=%d/%d", len(files)+1, len(files)+1, totalBytes, totalBytes), lines[len(lines)-1])
+	}
+
+	// and nothing is written without a writer
+	require.NoError(t, Run(config, input, output, true, t.TempDir(), 1))
 }
