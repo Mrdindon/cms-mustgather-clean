@@ -80,12 +80,15 @@ func Run(configPath string, inputPath string, outputPath string, deleteOutputFol
 
 	// this pass allows obfuscators that first need to scan the input to determine what needs to be obfuscated to run before
 	// redactor actually happens. The empty input path signals a dry-run.
-	prescanCleaner := cleaner.NewFileCleaner(inputPath, "", prescanObfuscator, &omitter.NoopOmitter{})
-	prescanWorkerFactory := func(id int) traversal.QueueProcessor {
-		return traversal.NewWorker(id, prescanCleaner)
-	}
-	if err := traversal.NewParallelFileWalker(inputPath, workerCount, prescanWorkerFactory).Traverse(); err != nil {
-		return fmt.Errorf("failed to prescan input: %w", err)
+	// Without such an obfuscator the pass would read (and decompress) the whole input for nothing, so it is skipped.
+	if !prescanObfuscator.IsEmpty() {
+		prescanCleaner := cleaner.NewFileCleaner(inputPath, "", prescanObfuscator, &omitter.NoopOmitter{})
+		prescanWorkerFactory := func(id int) traversal.QueueProcessor {
+			return traversal.NewWorker(id, prescanCleaner)
+		}
+		if err := traversal.NewParallelFileWalker(inputPath, workerCount, prescanWorkerFactory).Traverse(); err != nil {
+			return fmt.Errorf("failed to prescan input: %w", err)
+		}
 	}
 
 	mro, err := createOmittersFromConfig(config, inputPath)

@@ -20,6 +20,11 @@ func (m *MultiObfuscator) Contents(s string) string {
 	return s
 }
 
+// IsEmpty returns true when there is no obfuscator at all, i.e. Path and Contents return their input.
+func (m *MultiObfuscator) IsEmpty() bool {
+	return len(m.obfuscators) == 0
+}
+
 func (m *MultiObfuscator) Report() ReplacementReport {
 	var replacements []Replacement
 	for _, obfuscator := range m.obfuscators {

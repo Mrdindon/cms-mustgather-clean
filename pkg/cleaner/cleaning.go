@@ -19,6 +19,7 @@ import (
 	"github.com/openshift/must-gather-clean/pkg/kube"
 	"github.com/openshift/must-gather-clean/pkg/obfuscator"
 	"github.com/openshift/must-gather-clean/pkg/omitter"
+	"k8s.io/klog/v2"
 )
 
 // Processor is responsible for processing a single input file.
@@ -60,6 +61,8 @@ type FileProcessor struct {
 	FileContentObfuscator
 
 	omitter omitter.Omitter
+	// ignoresKubeResources is true when the omitter never omits a kubernetes resource.
+	ignoresKubeResources bool
 }
 
 func (c *FileProcessor) Process(path string) error {
@@ -72,13 +75,17 @@ func (c *FileProcessor) Process(path string) error {
 		return nil
 	}
 
-	isKubernetesResource := true
-	kubeResource, err := kube.ReadKubernetesResourceFromPath(filepath.Join(c.inputFolder, path))
-	if err != nil {
-		if errors.Is(err, kube.NoKubernetesResourceError) {
-			isKubernetesResource = false
-		} else {
-			return err
+	// parsing every yaml and json file is expensive, so it is only done when an omitter looks at the result
+	isKubernetesResource := !c.ignoresKubeResources
+	var kubeResource *kube.ResourceListWithPath
+	if isKubernetesResource {
+		kubeResource, err = kube.ReadKubernetesResourceFromPath(filepath.Join(c.inputFolder, path))
+		if err != nil {
+			if errors.Is(err, kube.NoKubernetesResourceError) {
+				isKubernetesResource = false
+			} else {
+				return err
+			}
 		}
 	}
 
@@ -177,6 +184,9 @@ func (c *FileContentObfuscator) ObfuscateFile(inputFile string, outputFile strin
 	return nil
 }
 
+// ioBufferSize is the size of the buffers used to read the input and write the output of a file.
+const ioBufferSize = 64 * 1024
+
 type nopCloser struct {
 	io.Writer
 }
@@ -257,8 +267,8 @@ func (c *ContentObfuscator) obfuscateTar(input io.Reader, output io.Writer) (err
 
 func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter io.Writer) error {
 	// we don't use bufio.Scanner anymore, since that can not read larger than 4096 byte lines (found in prometheus rules.json)
-	reader := bufio.NewReader(inputReader)
-	writer := bufio.NewWriter(outputWriter)
+	reader := bufio.NewReaderSize(inputReader, ioBufferSize)
+	writer := bufio.NewWriterSize(outputWriter, ioBufferSize)
 
 	for {
 		isEOF := false
@@ -278,12 +288,13 @@ func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter 
 		// Replace invalid UTF-8 sequences with the RuneError replacement character (U+FFFD)
 		// This allows processing files with non-UTF-8 content as seen in kube-controller-manager logs
 		if !utf8.ValidString(line) {
-			fmt.Println("Invalid UTF-8 sequence found in line: " + line + " and replacing with " + string(utf8.RuneError))
+			// the line is deliberately not printed: it has not been obfuscated yet
+			klog.V(1).Infof("Invalid UTF-8 sequence found in a line of %d bytes, replacing with %s", len(line), string(utf8.RuneError))
 			line = strings.ToValidUTF8(line, string(utf8.RuneError))
 		}
 
 		contents := c.Obfuscator.Contents(line)
-		_, err = fmt.Fprint(writer, contents)
+		_, err = writer.WriteString(contents)
 		if err != nil {
 			return err
 		}
@@ -296,13 +307,15 @@ func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter 
 	return writer.Flush()
 }
 
-func NewFileCleaner(inputPath string, outputPath string, obfuscator obfuscator.Obfuscator, omitter omitter.Omitter) Processor {
+func NewFileCleaner(inputPath string, outputPath string, obfuscator obfuscator.Obfuscator, o omitter.Omitter) Processor {
+	ignorer, ok := o.(omitter.KubeResourceIgnorer)
 	return &FileProcessor{
+		ignoresKubeResources: ok && ignorer.IgnoresKubeResources(),
 		FileContentObfuscator: FileContentObfuscator{
 			ContentObfuscator: ContentObfuscator{Obfuscator: obfuscator},
 			inputFolder:       inputPath,
 			outputFolder:      outputPath,
 		},
-		omitter: omitter,
+		omitter: o,
 	}
 }
