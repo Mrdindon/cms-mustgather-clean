@@ -1,16 +1,19 @@
 package obfuscator
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/openshift/must-gather-clean/pkg/schema"
 )
 
 const (
-	domainPattern                      = `([a-zA-Z0-9\.]*\.)?(%s)`
+	// the domain name itself is matched case-insensitively: DNS names are, and Kerberos realms are usually written in upper case.
+	domainPattern                      = `([a-zA-Z0-9\.]*\.)?((?i:%s))`
 	obfuscatedTemplate                 = "domain%010d"
 	staticDomainReplacement            = "obfuscated.com"
 	maximumSupportedObfuscationDomains = 9999999999
@@ -24,8 +27,8 @@ type domainObfuscator struct {
 
 type domainMatcher struct {
 	*regexp.Regexp
-	// literal is the domain name itself when it is contained verbatim in every match of the pattern, empty otherwise.
-	literal string
+	// literal is the lower-cased domain name when every match of the pattern contains it (in any case), empty otherwise.
+	literal []byte
 }
 
 func (d *domainObfuscator) Path(s string) string {
@@ -38,16 +41,21 @@ func (d *domainObfuscator) Contents(s string) string {
 
 func (d *domainObfuscator) replaceDomains(input string) string {
 	output := input
+	bufPtr := lowerBufferPool.Get().(*[]byte)
+	defer lowerBufferPool.Put(bufPtr)
+	lowered := appendLowerASCII((*bufPtr)[:0], output)
 	for _, p := range d.domainPatterns {
-		if p.literal != "" && !strings.Contains(output, p.literal) {
+		if p.literal != nil && !bytes.Contains(lowered, p.literal) {
 			continue
 		}
+		before := output
 		output = p.ReplaceAllStringFunc(output, func(match string) string {
 			groups := p.FindStringSubmatch(match)
 			if len(groups) != 3 {
 				return match
 			}
-			baseDomain := groups[2]
+			// the same domain gets the same replacement, however it is spelled
+			baseDomain := strings.ToLower(groups[2])
 			subDomain := groups[1]
 			obfuscatedBaseDomain := d.obfsGenerator.generateReplacement(baseDomain, match, 1, d.ReplacementTracker)
 			if subDomain != "" {
@@ -55,8 +63,29 @@ func (d *domainObfuscator) replaceDomains(input string) string {
 			}
 			return obfuscatedBaseDomain
 		})
+		if output != before {
+			lowered = appendLowerASCII(lowered[:0], output)
+		}
 	}
+	*bufPtr = lowered
 	return output
+}
+
+var lowerBufferPool = sync.Pool{New: func() interface{} {
+	b := make([]byte, 0, 1024)
+	return &b
+}}
+
+// appendLowerASCII appends s to dst with the ASCII upper case letters turned to lower case, all other bytes are kept.
+func appendLowerASCII(dst []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		dst = append(dst, c)
+	}
+	return dst
 }
 
 func NewDomainObfuscator(domains []string, replacementType schema.ObfuscateReplacementType, tracker ReplacementTracker) (ReportingObfuscator, error) {
@@ -72,7 +101,7 @@ func NewDomainObfuscator(domains []string, replacementType schema.ObfuscateRepla
 		}
 		patterns[i] = domainMatcher{Regexp: p}
 		if regexp.QuoteMeta(d) == dd {
-			patterns[i].literal = d
+			patterns[i].literal = appendLowerASCII(nil, d)
 		}
 	}
 

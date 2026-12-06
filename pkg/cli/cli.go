@@ -207,6 +207,8 @@ func createObfuscatorsFromConfig(config *schema.SchemaJson) (finalObfuscator *ob
 			prescanObfuscators = append(prescanObfuscators, k)
 		case schema.ObfuscateTypePEM:
 			k = obfuscator.NewPEMObfuscator(tracker)
+		case schema.ObfuscateTypeURLUserinfo:
+			k = obfuscator.NewURLUserinfoObfuscator()
 		case schema.ObfuscateTypeExact:
 			k = obfuscator.NewExactReplacementObfuscator(o.ExactReplacements, tracker)
 		case schema.ObfuscateTypeIP:

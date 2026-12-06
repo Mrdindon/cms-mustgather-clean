@@ -96,13 +96,40 @@ as processed, so the last line always reaches the totals, whatever is omitted. B
 read, so a large file moves the counter while it is being processed. Everything which is not a directory is a
 file; only regular files have bytes.
 
+## Leaks closed
+
+These change the output on purpose; everything else is still byte-identical to upstream.
+
+- **Domains are matched in any case.** With `example.com` configured, `API.EXAMPLE.COM` (a Kerberos realm, an
+  Active Directory domain) and `api.Example.com` were left as they were. The configured name now matches however
+  it is spelled, and all spellings share one replacement. The subdomain part is kept, as before.
+- **`URLUserinfo` obfuscator** (new type, same name and output as upstream PR #126): masks the password of URLs
+  that carry credentials, such as the proxy URLs of a `Proxy` resource. `http://user:secret@proxy:3128` becomes
+  `http://user:****@proxy:3128`. The passwords are not written to the report.
+- **`Regex` can keep its context.** When the pattern has a capture group named `obfuscate`, only that group is
+  replaced: `client_secret: (?P<obfuscate>\S+)` turns `client_secret: abc` into `client_secret: xxx`, where a
+  plain pattern replaces the key as well and leaves a line that is no longer valid YAML. Patterns without that
+  group behave as before, whatever other groups they have.
+- **Percent-encoded MAC addresses** (`52%3A54%3A00%3Aaa%3Abb%3Acc`, in query strings) are replaced, and share
+  their replacement with the plain spelling.
+
+```yaml
+config:
+  obfuscate:
+  - type: URLUserinfo
+  - type: Regex
+    regex: 'clusterID"?: ?"?(?P<obfuscate>[0-9a-f-]{36})'
+```
+
+Not addressed: upper case IPv6 addresses and IPv6 addresses right after a `label:` are still missed (see
+upstream PR #137).
+
 ## Fixes
 
 - **Keywords were applied in random order.** The keywords of a `Keywords` obfuscator were applied in the
   iteration order of a Go map, which changes on every line. With two keywords where one contains the other
   (`mycluster-x7k2p` and `mycluster`), some lines had only the shorter one replaced and kept the rest of the
-  longer one (`cluster-a-x7k2p`). Keywords are now applied from the longest to the shortest. This is the only
-  intended change of output.
+  longer one (`cluster-a-x7k2p`). Keywords are now applied from the longest to the shortest.
 - **Unobfuscated lines on stdout.** A line with invalid UTF-8 was printed as-is, before obfuscation. Only its
   length is logged now, at verbosity 1.
 - **Files left open.** The input and output files of `.gz` and `.tgz` files were never closed.

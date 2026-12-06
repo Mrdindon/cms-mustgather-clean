@@ -161,3 +161,37 @@ func TestMACConsistentObfuscator(t *testing.T) {
 		})
 	}
 }
+
+func TestMacPercentEncoded(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		replacementType schema.ObfuscateReplacementType
+		input           string
+		output          string
+	}{
+		{
+			name:            "static",
+			replacementType: schema.ObfuscateReplacementTypeStatic,
+			input:           "GET /hosts?mac=52%3A54%3A00%3Aaa%3Abb%3Acc&x=1",
+			output:          "GET /hosts?mac=xx%3Axx%3Axx%3Axx%3Axx%3Axx&x=1",
+		},
+		{
+			name:            "consistent with the plain spelling",
+			replacementType: schema.ObfuscateReplacementTypeConsistent,
+			input:           "52:54:00:aa:bb:cc mac%3D52%3a54%3a00%3aAA%3aBB%3aCC end",
+			output:          "x-mac-0000000001-x mac%3Dx-mac-0000000001-x end",
+		},
+		{
+			name:            "other percent-encoded text",
+			replacementType: schema.ObfuscateReplacementTypeStatic,
+			input:           "q=a%3Ab%3Ac%3Ad%3Ae%3Af and 12%3B34%3B56%3B78%3B9a%3Bbc",
+			output:          "q=a%3Ab%3Ac%3Ad%3Ae%3Af and 12%3B34%3B56%3B78%3B9a%3Bbc",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o, err := NewMacAddressObfuscator(tc.replacementType, NewSimpleTracker())
+			require.NoError(t, err)
+			assert.Equal(t, tc.output, o.Contents(tc.input))
+		})
+	}
+}

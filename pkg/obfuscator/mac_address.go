@@ -18,6 +18,7 @@ const (
 type macAddressObfuscator struct {
 	ReplacementTracker
 	regex         *regexp.Regexp
+	encodedRegex  *regexp.Regexp
 	obfsGenerator generator
 }
 
@@ -34,10 +35,28 @@ func isMacCandidate(run string) bool {
 	return len(run) >= minMacLength
 }
 
+// encodedMacClass are the bytes of a MAC address whose colons are percent-encoded, as found in URLs.
+var encodedMacClass = newByteClass(hexChars + "%")
+
+// shortest possible percent-encoded MAC address, e.g. 69%3A80%3A6F%3AE6%3A7C%3A05
+const minEncodedMacLength = 27
+
+func isEncodedMacCandidate(run string) bool {
+	return len(run) >= minEncodedMacLength
+}
+
 func (m *macAddressObfuscator) Contents(s string) string {
-	return replaceAllInRuns(s, macClass, isMacCandidate, m.regex, func(mac string) string {
+	s = replaceAllInRuns(s, macClass, isMacCandidate, m.regex, func(mac string) string {
 		match := strings.ToUpper(strings.ReplaceAll(mac, "-", ":"))
 		return m.obfsGenerator.generateReplacement(match, mac, 1, m.ReplacementTracker)
+	})
+	if !strings.Contains(s, "%3") {
+		return s
+	}
+	return replaceAllInRuns(s, encodedMacClass, isEncodedMacCandidate, m.encodedRegex, func(mac string) string {
+		match := strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(mac, "%3a", ":"), "%3A", ":"))
+		// the replacement stays percent-encoded, to keep the surrounding URL valid
+		return strings.ReplaceAll(m.obfsGenerator.generateReplacement(match, mac, 1, m.ReplacementTracker), ":", "%3A")
 	})
 }
 
@@ -45,6 +64,8 @@ func NewMacAddressObfuscator(replacementType schema.ObfuscateReplacementType, tr
 	// this regex differs from the standard `(?:[0-9a-fA-F]([:-])?){12}`, to not match very frequently happening UUIDs in K8s
 	// the main culprit is the support for squashed MACs like '69806FE67C05', which won't be supported with the below
 	regex := regexp.MustCompile(`([0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}`)
+	// the same with percent-encoded colons, as in the query string of a URL
+	encodedRegex := regexp.MustCompile(`([0-9a-fA-F]{2}%3[aA]){5}[0-9a-fA-F]{2}`)
 
 	// creating a new generator object
 	generator, err := newGenerator(consistentMACTemplate, staticMacReplacement, maximumSupportedObfuscationsMAC, replacementType)
@@ -54,6 +75,7 @@ func NewMacAddressObfuscator(replacementType schema.ObfuscateReplacementType, tr
 	return &macAddressObfuscator{
 		ReplacementTracker: tracker,
 		regex:              regex,
+		encodedRegex:       encodedRegex,
 		obfsGenerator:      *generator,
 	}, nil
 }

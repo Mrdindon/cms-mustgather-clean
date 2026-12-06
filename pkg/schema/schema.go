@@ -43,10 +43,12 @@ type Obfuscate struct {
 	// that defines what domains should be obfuscated. MAC currently only supports
 	// static replacement where a detected mac address will be replaced by 'x'. Regex
 	// should be used with the 'regex' property that will define the regex, here the
-	// replacement also will be static by 'x'-ing out the matched string. PEM finds
-	// PEM blocks (certificates, keys, ...) on a single line, spanning several lines
-	// of a file or base64 encoded, and 'x'-es out everything but their BEGIN and END
-	// lines.
+	// replacement also will be static by 'x'-ing out the matched string, or only the
+	// part of it matched by a capture group named 'obfuscate' when the regex has one.
+	// URLUserinfo masks the password of URLs that carry credentials
+	// (scheme://user:password@host) with ****. PEM finds PEM blocks (certificates,
+	// keys, ...) on a single line, spanning several lines of a file or base64
+	// encoded, and 'x'-es out everything but their BEGIN and END lines.
 	Type ObfuscateType `json:"type" yaml:"type"`
 }
 
@@ -159,6 +161,7 @@ const ObfuscateTypeKeywords ObfuscateType = "Keywords"
 const ObfuscateTypeMAC ObfuscateType = "MAC"
 const ObfuscateTypePEM ObfuscateType = "PEM"
 const ObfuscateTypeRegex ObfuscateType = "Regex"
+const ObfuscateTypeURLUserinfo ObfuscateType = "URLUserinfo"
 
 var enumValues_ObfuscateType = []interface{}{
 	"AzureResources",
@@ -169,6 +172,7 @@ var enumValues_ObfuscateType = []interface{}{
 	"MAC",
 	"PEM",
 	"Regex",
+	"URLUserinfo",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
