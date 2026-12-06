@@ -270,6 +270,12 @@ func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter 
 	reader := bufio.NewReaderSize(inputReader, ioBufferSize)
 	writer := bufio.NewWriterSize(outputWriter, ioBufferSize)
 
+	// some obfuscators need to see the lines of a file in order to find what spans several of them
+	obfuscateLine := c.Obfuscator.Contents
+	if stream, ok := c.Obfuscator.(obfuscator.StreamObfuscator); ok {
+		obfuscateLine = stream.NewContentStream()
+	}
+
 	for {
 		isEOF := false
 		line, err := reader.ReadString('\n')
@@ -293,7 +299,7 @@ func (c *ContentObfuscator) ObfuscateReader(inputReader io.Reader, outputWriter 
 			line = strings.ToValidUTF8(line, string(utf8.RuneError))
 		}
 
-		contents := c.Obfuscator.Contents(line)
+		contents := obfuscateLine(line)
 		_, err = writer.WriteString(contents)
 		if err != nil {
 			return err

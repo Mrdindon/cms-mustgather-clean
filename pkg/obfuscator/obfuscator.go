@@ -8,6 +8,14 @@ type Obfuscator interface {
 	Contents(string) string
 }
 
+// StreamObfuscator is optionally implemented by an Obfuscator which needs to look at more than a line at a time,
+// e.g. to find something that spans several lines of a file.
+type StreamObfuscator interface {
+	// NewContentStream returns a function to call in place of Contents with every line of a single file, in order.
+	// The function must not be used concurrently, nor for another file.
+	NewContentStream() func(string) string
+}
+
 type ReportingObfuscator interface {
 	Obfuscator
 	// Report returns a map of words and their Replacements

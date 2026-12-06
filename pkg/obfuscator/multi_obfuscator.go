@@ -20,6 +20,29 @@ func (m *MultiObfuscator) Contents(s string) string {
 	return s
 }
 
+func (m *MultiObfuscator) NewContentStream() func(string) string {
+	streams := make([]func(string) string, len(m.obfuscators))
+	stateful := false
+	for i, obfuscator := range m.obfuscators {
+		if stream, ok := obfuscator.(StreamObfuscator); ok {
+			streams[i] = stream.NewContentStream()
+			stateful = true
+		} else {
+			streams[i] = obfuscator.Contents
+		}
+	}
+	if !stateful {
+		return m.Contents
+	}
+
+	return func(s string) string {
+		for _, stream := range streams {
+			s = stream(s)
+		}
+		return s
+	}
+}
+
 // IsEmpty returns true when there is no obfuscator at all, i.e. Path and Contents return their input.
 func (m *MultiObfuscator) IsEmpty() bool {
 	return len(m.obfuscators) == 0

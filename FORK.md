@@ -58,6 +58,31 @@ pattern. Time per stage over the same lines, each stage measured alone:
   to consistent replacements still depend on which worker sees a value first.
 - **I/O.** 64 KiB buffers, and lines are written without going through `fmt`.
 
+## New: the `PEM` obfuscator
+
+Obfuscation works one line at a time, so a `Regex` rule can't match a certificate that spans several lines, which
+is how they appear in YAML. The `PEM` type masks the content of PEM blocks (certificates, keys, certificate
+requests, ...) with `x` and keeps their BEGIN and END lines. The length of every line is preserved.
+
+```yaml
+config:
+  obfuscate:
+    - type: PEM
+```
+
+It finds blocks in three shapes:
+
+- spanning several lines of a file, as in a YAML block scalar;
+- on a single line, as in JSON and in logs (`-----BEGIN CERTIFICATE-----\nMIID...\n-----END CERTIFICATE-----`);
+- base64 encoded, as in the `caBundle` of a webhook (`LS0tLS1CRUdJTi...`).
+
+A block is only followed across lines as long as the lines look like a PEM body, so a BEGIN line quoted in a
+description or cut in a log does not mask what comes after it. The report counts the blocks by label
+(`CERTIFICATE`, `RSA PRIVATE KEY`, ...). It applies to file contents only, and it should come first in the list,
+before obfuscators that could alter the lines of a block.
+
+Without a `PEM` entry in the configuration the output does not change.
+
 ## Fixes
 
 - **Keywords were applied in random order.** The keywords of a `Keywords` obfuscator were applied in the

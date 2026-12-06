@@ -43,7 +43,10 @@ type Obfuscate struct {
 	// that defines what domains should be obfuscated. MAC currently only supports
 	// static replacement where a detected mac address will be replaced by 'x'. Regex
 	// should be used with the 'regex' property that will define the regex, here the
-	// replacement also will be static by 'x'-ing out the matched string.
+	// replacement also will be static by 'x'-ing out the matched string. PEM finds
+	// PEM blocks (certificates, keys, ...) on a single line, spanning several lines
+	// of a file or base64 encoded, and 'x'-es out everything but their BEGIN and END
+	// lines.
 	Type ObfuscateType `json:"type" yaml:"type"`
 }
 
@@ -154,6 +157,7 @@ const ObfuscateTypeExact ObfuscateType = "Exact"
 const ObfuscateTypeIP ObfuscateType = "IP"
 const ObfuscateTypeKeywords ObfuscateType = "Keywords"
 const ObfuscateTypeMAC ObfuscateType = "MAC"
+const ObfuscateTypePEM ObfuscateType = "PEM"
 const ObfuscateTypeRegex ObfuscateType = "Regex"
 
 var enumValues_ObfuscateType = []interface{}{
@@ -163,6 +167,7 @@ var enumValues_ObfuscateType = []interface{}{
 	"IP",
 	"Keywords",
 	"MAC",
+	"PEM",
 	"Regex",
 }
 

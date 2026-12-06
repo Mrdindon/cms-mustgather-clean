@@ -21,6 +21,13 @@ func (t *targetObfuscator) Contents(s string) string {
 	return s
 }
 
+func (t *targetObfuscator) NewContentStream() func(string) string {
+	if stream, ok := t.obfuscator.(StreamObfuscator); ok && (t.target == schema.ObfuscateTargetAll || t.target == schema.ObfuscateTargetFileContents) {
+		return stream.NewContentStream()
+	}
+	return t.Contents
+}
+
 func (t *targetObfuscator) Report() ReplacementReport {
 	return t.obfuscator.Report()
 }
