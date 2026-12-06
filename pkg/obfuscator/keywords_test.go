@@ -88,3 +88,15 @@ func TestNewKeywordsObfuscator(t *testing.T) {
 		})
 	}
 }
+
+func TestKeywordsObfuscatorLongestKeywordFirst(t *testing.T) {
+	// map iteration order is random, hence the repetition
+	for i := 0; i < 100; i++ {
+		o := NewKeywordsObfuscator(map[string]string{
+			"mycluster":       "cluster-a",
+			"mycluster-x7k2p": "infra-id-a",
+			"x7":              "y",
+		})
+		require.Equal(t, "node infra-id-a-master-0 of cluster-a", o.Contents("node mycluster-x7k2p-master-0 of mycluster"))
+	}
+}
